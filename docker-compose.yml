@@ -1,0 +1,155 @@
+# docker-compose.yml (n8n 포함 최종본)
+version: "3.9"
+
+services:
+  # ① Database (PostgreSQL)
+  db:
+    image: timescale/timescaledb-ha:pg16
+    container_name: db
+    restart: always
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-evac}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-evac_password}
+      POSTGRES_DB: ${POSTGRES_DB:-evac_db}
+    volumes:
+      - ./db-init:/docker-entrypoint-initdb.d
+      - db_data:/var/lib/postgresql/data
+    healthcheck: # DB가 연결을 받을 준비가 되었는지 확인
+      test: ["CMD-SHELL", "pg_isready -U evac -d evac_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+  init_data:
+    # Python 스크립트 실행 환경 (psycopg2가 설치된 환경이어야 합니다.)
+    # router-api의 Dockerfile을 사용하거나, 간단한 Python 이미지를 사용합니다.
+    image: python:3.11-slim
+    container_name: init_data_service
+    depends_on:
+      db:
+        condition: service_healthy # db 서비스가 'healthy' 상태일 때만 실행
+    environment: # 스크립트에서 사용하는 환경 변수 설정
+      DB_HOST: db # 컨테이너 네트워크에서 DB 호스트는 서비스 이름인 'db'
+      DB_USER: ${POSTGRES_USER:-evac}
+      DB_PASS: ${POSTGRES_PASSWORD:-evac_password}
+      DB_NAME: ${POSTGRES_DB:-evac_db}
+    volumes:
+      # 로컬 스크립트 파일을 컨테이너 내부로 매핑
+      - ./tools:/app/tools 
+    working_dir: /app
+    
+    # DB 접속 라이브러리 설치 후, 스크립트 실행 및 종료
+    command: >
+      sh -c "pip install psycopg2-binary && python tools/init_data.py"
+
+  # ② MQTT Broker (Mosquitto)
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: mqtt
+    restart: always
+    ports: ["${MQTT_PORT:-1883}:1883"]
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
+
+  # ③ LLM Service (Ollama)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports: ["11434:11434"]
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: always
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: ollama-init
+    restart: "no"
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    depends_on:
+      - ollama
+    # [핵심] 기본 entrypoint(/bin/ollama)를 무시하고 쉘(/bin/sh)을 직접 실행하도록 변경
+    entrypoint: /bin/sh
+    command: -c "
+      echo '⏳ Waiting for Ollama server to start...';
+      while ! ollama list > /dev/null 2>&1; do sleep 2; done;
+      echo '✅ Ollama is ready. Checking/Pulling llama3 model...';
+      ollama pull llama3;
+      echo '🎉 Model ready! Exiting init container.';
+      "
+
+  # ⑤ TTS Service
+  tts-api:
+    build: ./tts-api
+    container_name: tts-api
+    ports: ["9001:9001"]
+
+  # ⑥ MQTT Ingestion Worker (DB 로깅)
+  mqtt-ingest-worker:
+    build: ./mqtt-ingest-worker
+    container_name: mqtt-ingest-worker
+    environment:
+      MQTT_HOST: ${MQTT_HOST:-mqtt}
+      DB_HOST: ${DB_HOST:-db}
+      DB_USER: ${POSTGRES_USER:-evac}
+      DB_PASS: ${POSTGRES_PASSWORD:-evac_password}
+    depends_on:
+      - mqtt
+      - db
+
+  # ⑦ Core Logic API (FastAPI Router)
+  router-api:
+    build: ./router-api
+    container_name: router-api
+    ports: ["${API_PORT:-8000}:8000"]
+    environment:
+      MQTT_HOST: ${MQTT_HOST:-mqtt}
+      LLM_URL: ${LLM_URL:-http://ollama:11434}
+      TTS_URL: ${TTS_URL:-http://tts-api:9001}
+      DB_HOST: ${DB_HOST:-db}
+    depends_on:
+      - mqtt
+      - tts-api
+      - db
+      - mqtt-ingest-worker
+
+  # ⑧ Workflow Orchestration (n8n) - ★ 추가됨 ★
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: n8n
+    ports: ["${N8N_PORT:-5678}:5678"]
+    environment:
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=db
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB:-evac_db}
+      - DB_POSTGRESDB_USER=${POSTGRES_USER:-evac}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:-evac_password}
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      - db
+      - router-api
+
+  # ⑨ UI (Streamlit)
+  ui:
+    build: ./ui
+    container_name: ui
+    ports: ["${UI_PORT:-8501}:8501"]
+    environment:
+      API_URL: ${API_URL:-http://router-api:8000}
+    depends_on:
+      - router-api
+    volumes:
+     - ./ui:/app
+     - ./ui/assets:/app/assets
+
+# 볼륨 정의
+volumes:
+  db_data:
+  ollama_data:
+  n8n_data:    # ★ 추가됨 (워크플로우 저장용) ★

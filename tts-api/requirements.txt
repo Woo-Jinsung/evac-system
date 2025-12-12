@@ -1,0 +1,5 @@
+# tts-api/requirements.txt
+fastapi==0.115.0
+uvicorn
+edge-tts
+aiofiles

@@ -1,0 +1,7 @@
+# router-api/requirements.txt
+fastapi==0.115.0
+uvicorn[standard]==0.30.6  # ASGI 서버
+pydantic==2.8.2
+networkx==3.3             # 경로 계산 알고리즘 (Dijkstra 등)
+requests                  # LLM, TTS 등 외부 API 호출용
+psycopg2-binary

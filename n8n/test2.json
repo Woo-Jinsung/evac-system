@@ -1,0 +1,339 @@
+{
+  "name": "test2",
+  "nodes": [
+    {
+      "parameters": {
+        "topics": "building/+/floor/+/zone/+/+/+",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mqttTrigger",
+      "typeVersion": 1,
+      "position": [
+        -192,
+        288
+      ],
+      "id": "040fc07b-9db2-4d56-97c6-d245e2469a8b",
+      "name": "MQTT Trigger",
+      "credentials": {
+        "mqtt": {
+          "id": "AnLjtdUwIjFyouU0",
+          "name": "MQTT account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1a597cd1-010e-480d-858c-9c87fccd228b",
+              "leftValue": "={{ Number($json.alarm_count) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        288
+      ],
+      "id": "391d5ac5-6f22-4a1e-88a1-08054564777b",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. 토픽 파싱 (8단계 구조)\n// building/A/floor/2/zone/A/3/temp\nconst t = $json.topic.split('/');\n\nconst building = t[1];\nconst floor = Number(t[3]);\nconst zone = t[5];\nconst node_id = Number(t[6]);\nconst sensor = t[7];\n\n// 2. 센서 값(Value) 추출 (★ 핵심 수정)\nconst payload = $json.payload ?? $json;\nlet rawValue = 0;\nlet rawTs = new Date().toISOString();\n\ntry {\n  // message가 문자열이면 JSON으로 파싱 시도\n  if (typeof payload.message === 'string') {\n    const parsedMsg = JSON.parse(payload.message);\n    rawValue = parsedMsg.value ?? parsedMsg.count ?? 0;\n    // TS도 있으면 가져오기 (없으면 현재시간)\n    if (parsedMsg.ts) rawTs = parsedMsg.ts;\n  } else {\n    // 이미 객체라면 바로 접근\n    rawValue = payload.value ?? payload.count ?? payload.message?.value ?? 0;\n    rawTs = payload.ts ?? payload.message?.ts ?? rawTs;\n  }\n} catch (e) {\n  // 파싱 에러 시 0 처리\n  rawValue = 0;\n}\n\nconst value = Number(rawValue);\n\n// 3. 위험 상태 판단\nlet status = 'normal';\n\nif (sensor === 'smoke' && value >= 1) status = 'alarm';\nif (sensor === 'temp' && value >= 70) status = 'alarm';\nif (sensor === 'flame' && value >= 1) status = 'alarm';\nif (sensor === 'gas' && value >= 300) status = 'alarm';\nif (sensor === 'co' && value >= 50) status = 'alarm';\n\n// 4. 리턴\nreturn {\n  json: {\n    building_id: building,\n    floor_id: floor,\n    zone_id: zone,\n    node_id: node_id,\n    sensor_type: sensor,\n    \n    current_status: status,\n    last_value: value,\n    last_updated: rawTs\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        288
+      ],
+      "id": "958a4317-d7c0-4a89-8e56-7a2e050338a7",
+      "name": "Judge Sensor State"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "zone_sensor_state",
+          "mode": "list",
+          "cachedResultName": "zone_sensor_state"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "building_id": "={{ $json.building_id }}",
+            "floor_id": "={{ $json.floor_id }}",
+            "zone_id": "={{ $json.zone_id }}",
+            "node_id": "={{ $json.node_id }}",
+            "sensor_type": "={{ $json.sensor_type }}",
+            "current_status": "={{ $json.current_status }}",
+            "last_value": "={{ $json.last_value }}",
+            "last_updated": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": [
+            "building_id",
+            "floor_id",
+            "zone_id",
+            "node_id",
+            "sensor_type"
+          ],
+          "schema": [
+            {
+              "id": "building_id",
+              "displayName": "building_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "floor_id",
+              "displayName": "floor_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "zone_id",
+              "displayName": "zone_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "node_id",
+              "displayName": "node_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sensor_type",
+              "displayName": "sensor_type",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "current_status",
+              "displayName": "current_status",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "last_value",
+              "displayName": "last_value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "last_updated",
+              "displayName": "last_updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        288
+      ],
+      "id": "b8d27a0b-1345-41e9-9a70-9b890364d514",
+      "name": "Insert data",
+      "credentials": {
+        "postgres": {
+          "id": "GJB3ZY8dtkSs4Pt5",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://router-api:8000/hazard/update",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"building\": \"{{ $('Judge Sensor State').item.json.building_id }}\",\n  \"floor\": {{ $('Judge Sensor State').item.json.floor_id }},\n  \"zone\": \"{{ $('Judge Sensor State').item.json.zone_id }}\",\n  \"node_id\": {{ $('Judge Sensor State').item.json.node_id }},\n  \"sensor\": \"{{ $('Judge Sensor State').item.json.sensor_type }}\",\n  \"value\": {{ $('Judge Sensor State').item.json.last_value }},\n  \"level\": \"alarm\", \n  \"ts\": \"{{ $('Judge Sensor State').item.json.last_updated }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        848,
+        192
+      ],
+      "id": "2e116740-bdb3-4588-83b1-2ff470b48304",
+      "name": "Hazard detected"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://router-api:8000/hazard/update",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"building\": \"{{ $('Judge Sensor State').item.json.building_id }}\",\n  \"floor\": {{ $('Judge Sensor State').item.json.floor_id }},\n  \"zone\": \"{{ $('Judge Sensor State').item.json.zone_id }}\",\n  \"node_id\": {{ $('Judge Sensor State').item.json.node_id }},\n  \"sensor\": \"{{ $('Judge Sensor State').item.json.sensor_type }}\",\n  \"value\": {{ $('Judge Sensor State').item.json.last_value }},\n  \"level\": \"normal\", \n  \"ts\": \"{{ $('Judge Sensor State').item.json.last_updated }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        848,
+        368
+      ],
+      "id": "700996fc-e3bc-4348-8e9b-0e3763a65781",
+      "name": "Hazard Cleared"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) as alarm_count \nFROM zone_sensor_state \nWHERE building_id = $1 \n  AND floor_id = $2 \n  AND zone_id = $3 \n  AND node_id = $4 \n  AND current_status = 'alarm';",
+        "options": {
+          "queryReplacement": "={{ $json.building_id }}, {{ $json.floor_id }}, {{ $json.zone_id }}, {{ $json.node_id }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        432,
+        288
+      ],
+      "id": "2973be0c-0f59-4291-9f27-603d79f2a55d",
+      "name": "Hazard Judgement",
+      "credentials": {
+        "postgres": {
+          "id": "GJB3ZY8dtkSs4Pt5",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "MQTT Trigger": {
+      "main": [
+        [
+          {
+            "node": "Judge Sensor State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Hazard detected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Hazard Cleared",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Judge Sensor State": {
+      "main": [
+        [
+          {
+            "node": "Insert data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert data": {
+      "main": [
+        [
+          {
+            "node": "Hazard Judgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hazard Judgement": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1760b02c-22f3-404c-9646-164385a3118a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "04118ecfdbe96a53c35caeb8c3673211cb4f11cbb56e6f2f1f5bfdf9dfe876f0"
+  },
+  "id": "rW315Ola7vOhHqZU",
+  "tags": []
+}

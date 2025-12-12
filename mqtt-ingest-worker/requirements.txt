@@ -1,0 +1,4 @@
+# mqtt-ingest-worker/requirements.txt
+asyncio-mqtt==0.16.2      # 비동기 MQTT 클라이언트
+SQLAlchemy==2.0.31        # DB ORM
+psycopg2-binary==2.9.9    # PostgreSQL DB 드라이버
